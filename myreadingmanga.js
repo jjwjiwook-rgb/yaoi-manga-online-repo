@@ -18,11 +18,10 @@ class DefaultExtension extends MProvider {
     }
 
     getHeaders(url) {
-        // Manga images are served from hosts such as i6.myreadingmanga.info.
-        // Their Referer must remain the reading site, not the image CDN origin.
+        const origin = /^https?:\/\/[^/?#]+/i.exec(url || "");
         return {
             "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
-            "Referer": this.source.baseUrl.replace(/\/$/, "") + "/"
+            "Referer": origin ? origin[0] + "/" : this.source.baseUrl + "/"
         };
     }
 
@@ -45,37 +44,12 @@ class DefaultExtension extends MProvider {
 
     _imageFromElement(element) {
         if (!element) return "";
-
-        // MyReadingManga's actual reader images use img.img-myreadingmanga
-        // and expose the usable CDN URL in src. Check src first so a lazy-load
-        // placeholder in another attribute cannot replace the real image.
-        const attrs = ["src", "data-src", "data-lazy-src", "data-original",
-            "data-orig-file", "data-cfsrc"];
+        const attrs = ["data-src", "data-cfsrc", "src", "data-lazy-src"];
         for (let i = 0; i < attrs.length; i++) {
             const value = element.attr(attrs[i]);
-            if (!value) continue;
-            const candidate = value.trim();
-            if (!candidate || /^(data:|about:blank|javascript:)/i.test(candidate)) continue;
-            return this._absolute(candidate);
-        }
-
-        // Some templates provide the image only through srcset/data-srcset.
-        const srcset = element.attr("data-srcset") || element.attr("srcset") || "";
-        if (srcset) {
-            const candidates = srcset.split(",");
-            let selected = "";
-            let selectedWidth = -1;
-            for (let i = 0; i < candidates.length; i++) {
-                const part = candidates[i].trim().split(/\s+/);
-                if (!part[0]) continue;
-                const widthMatch = /^(\d+)w$/.exec(part[1] || "");
-                const width = widthMatch ? parseInt(widthMatch[1], 10) : i;
-                if (width >= selectedWidth) {
-                    selected = part[0];
-                    selectedWidth = width;
-                }
+            if (value && value.trim() && !value.startsWith("data:")) {
+                return this._absolute(value.trim());
             }
-            if (selected) return this._absolute(selected);
         }
         return "";
     }
@@ -147,43 +121,23 @@ class DefaultExtension extends MProvider {
     }
 
     async _listing(page, sort, query, tagFilter) {
-        const currentPage = Math.max(1, parseInt(page, 10) || 1);
-        const base = this.source.baseUrl.replace(/\/$/, "");
-
-        // WordPress search page 1 is /?s=term, not /page/1/?s=term.
-        // The latter commonly returns HTTP 404 on MyReadingManga.
-        let url = base + (currentPage > 1 ? "/page/" + currentPage + "/" : "/");
-        const params = [];
-        if (query) params.push("s=" + encodeURIComponent(query));
-        params.push("ep_sort=" + encodeURIComponent(sort || "date"));
-
+        let url = this.source.baseUrl.replace(/\/$/, "") +
+            "/page/" + page + "/?s=" + encodeURIComponent(query || "") +
+            "&ep_sort=" + encodeURIComponent(sort || "date");
         const tagSlugs = this._tagSlugs(tagFilter);
         if (tagSlugs.length) {
-            params.push("tag_slug__in=" + encodeURIComponent(tagSlugs.join(",")));
+            // WordPress tag_slug__in limits results to posts carrying any of these tags.
+            url += "&tag_slug__in=" + encodeURIComponent(tagSlugs.join(","));
         }
-        url += "?" + params.join("&");
 
         const html = await this._get(url);
         const document = new Document(html);
         const list = this._parseCards(document);
 
-        const countElement = document.selectFirst(".ep-search-count");
-        const totalText = countElement ? countElement.text : "";
-        const totalMatch = /([\d,]+)/.exec(totalText || "");
-        const total = totalMatch ? parseInt(totalMatch[1].replace(/,/g, ""), 10) : 0;
-        const nextElement = document.selectFirst(
-            "a[rel='next'], .archive-pagination a.next, .entry-pagination a.next, li.pagination-next a"
-        );
-        const nextHref = nextElement ? nextElement.attr("href") : "";
-        const pageNumbers = document.select(".entry-pagination a.page-numbers, a.page-numbers");
-        let lastPage = currentPage;
-        for (let i = 0; i < pageNumbers.length; i++) {
-            const number = parseInt(pageNumbers[i].text.trim(), 10);
-            if (!isNaN(number) && number > lastPage) lastPage = number;
-        }
-        const hasNextPage = total > 0
-            ? currentPage * 20 < total
-            : !!nextHref || lastPage > currentPage || list.length >= 20;
+        // Avoid parser-specific text/count access when determining pagination.
+        // Use an explicit next link; fall back to a full result page.
+        const nextLink = document.selectFirst("a.next, a[rel='next']");
+        const hasNextPage = !!nextLink || list.length >= 20;
 
         return { list: list, hasNextPage: hasNextPage && list.length > 0 };
     }
@@ -301,39 +255,24 @@ class DefaultExtension extends MProvider {
     async getPageList(url) {
         const html = await this._get(this._absolute(url));
         const document = new Document(html);
-
-        // The supplied page source confirms that comic pages use
-        // img.img-myreadingmanga with CDN URLs under /images/YYYY/MM/DD/.
-        // Avoid a broad entry-content fallback because that area also contains ads.
-        let imageElements = document.select("div.entry-content img.img-myreadingmanga");
-        if (!imageElements || imageElements.length === 0) {
-            imageElements = document.select("div.entry-content img[src*='/images/']");
-        }
-
+        const imageElements = document.select(
+            "div.entry-content img, div.separator img[data-src]"
+        );
         const pages = [];
         const seen = {};
-        const chapterReferer = this._absolute(url);
-        const imageHeaders = {
-            "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
-            "Referer": chapterReferer
-        };
 
         for (let i = 0; i < imageElements.length; i++) {
-            const element = imageElements[i];
-            const imageUrl = this._imageFromElement(element);
+            const imageUrl = this._imageFromElement(imageElements[i]);
             if (!imageUrl) continue;
-
-            // Match the confirmed MyReadingManga image CDN path and file type.
-            // This excludes wp-content ad banners and unrelated external images.
-            const isMrmPageImage = /^https?:\/\/[^/]*myreadingmanga\.info\/images\//i.test(imageUrl) &&
-                /(\.jpe?g|\.png|\.webp|\.gif|\.avif)(\?|#|$)/i.test(imageUrl);
-            if (!isMrmPageImage || seen[imageUrl]) continue;
+            if (!/(\.jpe?g|\.png|\.webp|\.gif)(\?|#|$)/i.test(imageUrl)) continue;
+            if (imageUrl.indexOf("/wp-content/uploads/") < 0) continue;
+            if (seen[imageUrl]) continue;
             seen[imageUrl] = true;
-            pages.push({ url: imageUrl, headers: imageHeaders });
+            pages.push(imageUrl);
         }
 
         if (!pages.length) {
-            throw new Error("이 페이지에서 만화 이미지를 찾지 못했습니다. img-myreadingmanga 또는 /images/ CDN 주소를 확인해야 합니다.");
+            throw new Error("이 페이지에서 만화 이미지를 찾지 못했습니다. 사이트 구조 또는 이미지 차단 여부를 확인해야 합니다.");
         }
         return pages;
     }
