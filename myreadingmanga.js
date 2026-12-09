@@ -4,7 +4,7 @@ const mangayomiSources = [{
     lang: "all",
     baseUrl: "https://myreadingmanga.info",
     iconUrl: "https://www.google.com/s2/favicons?sz=256&domain=myreadingmanga.info",
-    version: "1.1.0",
+    version: "1.2.0",
     sourceCodeLanguage: 1,
     itemType: 0,
     isManga: true,
@@ -69,15 +69,12 @@ class DefaultExtension extends MProvider {
         const seen = {};
         for (let i = 0; i < articles.length; i++) {
             const article = articles[i];
-            const className = article.attr("class") || "";
-            if ((" " + className + " ").indexOf(" category-video ") >= 0) continue;
-
             let titleLink = article.selectFirst("a[rel]");
             if (!titleLink) titleLink = article.selectFirst("h2 a, h3 a, .entry-title a");
             if (!titleLink) continue;
 
             const link = this._absolute(titleLink.attr("href"));
-            const name = this._cleanTitle(titleLink.text());
+            const name = this._cleanTitle(titleLink.text);
             if (!link || !name || seen[link]) continue;
             seen[link] = true;
 
@@ -93,14 +90,18 @@ class DefaultExtension extends MProvider {
 
     _readTagFilter(filters) {
         if (!filters) return "";
+        // Mangayomi passes the selected filter objects to search().
+        // This source currently has one TextFilter, so read its state
+        // without relying on a runtime-specific filter.type property.
         const items = filters.filters && filters.filters.length !== undefined
             ? filters.filters
             : filters;
-        if (!items || items.length === undefined) return "";
+        if (items.length === undefined) return "";
         for (let i = 0; i < items.length; i++) {
             const filter = items[i];
-            if (filter && filter.type === "TagFilter" && filter.state) {
-                return String(filter.state).trim();
+            if (filter && filter.state !== undefined && filter.state !== null) {
+                const value = String(filter.state).trim();
+                if (value) return value;
             }
         }
         return "";
@@ -162,7 +163,7 @@ class DefaultExtension extends MProvider {
         const html = await this._get(this._absolute(url));
         const document = new Document(html);
         const heading = document.selectFirst("h1");
-        const rawTitle = heading ? heading.text().trim() : "";
+        const rawTitle = heading ? heading.text.trim() : "";
         if (!rawTitle) throw new Error("작품 제목을 찾을 수 없습니다.");
 
         const title = this._cleanTitle(rawTitle);
@@ -183,7 +184,7 @@ class DefaultExtension extends MProvider {
         if (content) {
             const paragraphs = content.select("p");
             for (let i = 0; i < paragraphs.length; i++) {
-                const text = paragraphs[i].text().trim();
+                const text = paragraphs[i].text.trim();
                 if (text && text.length > 20 && descriptionParts.indexOf(text) < 0) {
                     descriptionParts.push(text);
                 }
@@ -197,14 +198,14 @@ class DefaultExtension extends MProvider {
             ".entry-tags a, a[rel='tag'], span.entry-categories a"
         );
         for (let i = 0; i < genreLinks.length; i++) {
-            const value = genreLinks[i].text().trim();
+            const value = genreLinks[i].text.trim();
             if (value && genre.indexOf(value) < 0) genre.push(value);
         }
 
         let status = 5;
         const statusLinks = document.select("a[href*='/status/']");
         for (let i = 0; i < statusLinks.length; i++) {
-            const value = statusLinks[i].text().trim().toLowerCase();
+            const value = statusLinks[i].text.trim().toLowerCase();
             if (value === "ongoing") status = 0;
             else if (value === "completed" || value === "complete") status = 1;
             else if (value === "hiatus") status = 2;
@@ -229,7 +230,7 @@ class DefaultExtension extends MProvider {
         const pageNumbers = document.select("a.page-numbers, span.page-numbers");
         let lastPage = 1;
         for (let i = 0; i < pageNumbers.length; i++) {
-            const number = parseInt(pageNumbers[i].text().trim(), 10);
+            const number = parseInt(pageNumbers[i].text.trim(), 10);
             if (!isNaN(number) && number > lastPage) lastPage = number;
         }
         for (let page = 2; page <= lastPage; page++) {
