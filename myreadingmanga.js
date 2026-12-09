@@ -4,7 +4,7 @@ const mangayomiSources = [{
     lang: "all",
     baseUrl: "https://myreadingmanga.info",
     iconUrl: "https://www.google.com/s2/favicons?sz=256&domain=myreadingmanga.info",
-    version: "1.0.0",
+    version: "1.1.0",
     sourceCodeLanguage: 1,
     itemType: 0,
     isManga: true,
@@ -69,7 +69,8 @@ class DefaultExtension extends MProvider {
         const seen = {};
         for (let i = 0; i < articles.length; i++) {
             const article = articles[i];
-            if (article.hasClass("category-video")) continue;
+            const className = article.attr("class") || "";
+            if ((" " + className + " ").indexOf(" category-video ") >= 0) continue;
 
             let titleLink = article.selectFirst("a[rel]");
             if (!titleLink) titleLink = article.selectFirst("h2 a, h3 a, .entry-title a");
@@ -90,16 +91,50 @@ class DefaultExtension extends MProvider {
         return list;
     }
 
-    async _listing(page, sort, query) {
-        const url = this.source.baseUrl.replace(/\/$/, "") +
+    _readTagFilter(filters) {
+        if (!filters) return "";
+        const items = filters.filters && filters.filters.length !== undefined
+            ? filters.filters
+            : filters;
+        if (!items || items.length === undefined) return "";
+        for (let i = 0; i < items.length; i++) {
+            const filter = items[i];
+            if (filter && filter.type === "TagFilter" && filter.state) {
+                return String(filter.state).trim();
+            }
+        }
+        return "";
+    }
+
+    _tagSlugs(value) {
+        if (!value) return [];
+        const parts = String(value).split(/[,，]/);
+        const tags = [];
+        for (let i = 0; i < parts.length; i++) {
+            const tag = parts[i].trim().toLowerCase()
+                .replace(/\s+/g, "-")
+                .replace(/[^a-z0-9가-힣_-]/g, "");
+            if (tag && tags.indexOf(tag) < 0) tags.push(tag);
+        }
+        return tags;
+    }
+
+    async _listing(page, sort, query, tagFilter) {
+        let url = this.source.baseUrl.replace(/\/$/, "") +
             "/page/" + page + "/?s=" + encodeURIComponent(query || "") +
             "&ep_sort=" + encodeURIComponent(sort || "date");
+        const tagSlugs = this._tagSlugs(tagFilter);
+        if (tagSlugs.length) {
+            // WordPress tag_slug__in limits results to posts carrying any of these tags.
+            url += "&tag_slug__in=" + encodeURIComponent(tagSlugs.join(","));
+        }
 
         const html = await this._get(url);
         const document = new Document(html);
         const list = this._parseCards(document);
 
-        const totalText = (document.selectFirst(".ep-search-count") || { text: "" }).text;
+        const countElement = document.selectFirst(".ep-search-count");
+        const totalText = countElement ? countElement.text() : "";
         const totalMatch = /([\d,]+)/.exec(totalText || "");
         const total = totalMatch ? parseInt(totalMatch[1].replace(/,/g, ""), 10) : 0;
         const hasNextPage = total > 0
@@ -119,17 +154,15 @@ class DefaultExtension extends MProvider {
     }
 
     async search(query, page, filters) {
-        if (!query || !query.trim()) {
-            return this._listing(page, "date", "");
-        }
-        return this._listing(page, "date", query.trim());
+        const tagFilter = this._readTagFilter(filters);
+        return this._listing(page, "date", query ? query.trim() : "", tagFilter);
     }
 
     async getDetail(url) {
         const html = await this._get(this._absolute(url));
         const document = new Document(html);
         const heading = document.selectFirst("h1");
-        const rawTitle = heading ? heading.text.trim() : "";
+        const rawTitle = heading ? heading.text().trim() : "";
         if (!rawTitle) throw new Error("작품 제목을 찾을 수 없습니다.");
 
         const title = this._cleanTitle(rawTitle);
@@ -150,7 +183,7 @@ class DefaultExtension extends MProvider {
         if (content) {
             const paragraphs = content.select("p");
             for (let i = 0; i < paragraphs.length; i++) {
-                const text = paragraphs[i].text.trim();
+                const text = paragraphs[i].text().trim();
                 if (text && text.length > 20 && descriptionParts.indexOf(text) < 0) {
                     descriptionParts.push(text);
                 }
@@ -159,17 +192,19 @@ class DefaultExtension extends MProvider {
 
         const genre = [];
         const genreLinks = document.select(
-            ".entry-header p a[href*='/genre/'], .entry-terms a[href*='/genre/'], span.entry-categories a"
+            ".entry-header p a[href*='/genre/'], .entry-terms a[href*='/genre/'], " +
+            ".entry-header a[href*='/tag/'], .entry-terms a[href*='/tag/'], " +
+            ".entry-tags a, a[rel='tag'], span.entry-categories a"
         );
         for (let i = 0; i < genreLinks.length; i++) {
-            const value = genreLinks[i].text.trim();
+            const value = genreLinks[i].text().trim();
             if (value && genre.indexOf(value) < 0) genre.push(value);
         }
 
         let status = 5;
         const statusLinks = document.select("a[href*='/status/']");
         for (let i = 0; i < statusLinks.length; i++) {
-            const value = statusLinks[i].text.trim().toLowerCase();
+            const value = statusLinks[i].text().trim().toLowerCase();
             if (value === "ongoing") status = 0;
             else if (value === "completed" || value === "complete") status = 1;
             else if (value === "hiatus") status = 2;
@@ -194,7 +229,7 @@ class DefaultExtension extends MProvider {
         const pageNumbers = document.select("a.page-numbers, span.page-numbers");
         let lastPage = 1;
         for (let i = 0; i < pageNumbers.length; i++) {
-            const number = parseInt(pageNumbers[i].text.trim(), 10);
+            const number = parseInt(pageNumbers[i].text().trim(), 10);
             if (!isNaN(number) && number > lastPage) lastPage = number;
         }
         for (let page = 2; page <= lastPage; page++) {
@@ -246,6 +281,8 @@ class DefaultExtension extends MProvider {
     }
 
     getFilterList() {
-        return [];
+        return [
+            TextFilter("TagFilter", "Tags (comma separated)")
+        ];
     }
 }
