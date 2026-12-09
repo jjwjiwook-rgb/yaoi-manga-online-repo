@@ -135,7 +135,7 @@ class DefaultExtension extends MProvider {
         const list = this._parseCards(document);
 
         const countElement = document.selectFirst(".ep-search-count");
-        const totalText = countElement ? countElement.text() : "";
+        const totalText = countElement ? countElement.text : "";
         const totalMatch = /([\d,]+)/.exec(totalText || "");
         const total = totalMatch ? parseInt(totalMatch[1].replace(/,/g, ""), 10) : 0;
         const hasNextPage = total > 0
