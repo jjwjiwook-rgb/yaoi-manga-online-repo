@@ -1,10 +1,10 @@
 const mangayomiSources = [{
-    id: 1649283717,
-    name: "YaoiMangaOnline",
-    lang: "en",
-    baseUrl: "https://yaoimangaonline.com",
-    iconUrl: "",
-    version: "1.0.0",
+    id: 1649283718,
+    name: "MyReadingManga",
+    lang: "all",
+    baseUrl: "https://myreadingmanga.info",
+    iconUrl: "https://www.google.com/s2/favicons?sz=256&domain=myreadingmanga.info",
+    version: "1.1.0",
     sourceCodeLanguage: 1,
     itemType: 0,
     isManga: true,
@@ -36,148 +36,217 @@ class DefaultExtension extends MProvider {
     async _get(url) {
         const response = await new Client().get(url, this.getHeaders(url));
         if (!response || response.statusCode < 200 || response.statusCode >= 400) {
-            throw new Error("YaoiMangaOnline 요청 실패 (HTTP " + (response ? response.statusCode : "unknown") + ")");
+            throw new Error("MyReadingManga 요청 실패 (HTTP " +
+                (response ? response.statusCode : "unknown") + ")");
         }
         return response.body || "";
     }
 
-    async _json(url) {
-        const body = await this._get(url);
-        try {
-            return JSON.parse(body);
-        } catch (_) {
-            throw new Error("사이트 API 응답을 읽을 수 없습니다.");
+    _imageFromElement(element) {
+        if (!element) return "";
+        const attrs = ["data-src", "data-cfsrc", "src", "data-lazy-src"];
+        for (let i = 0; i < attrs.length; i++) {
+            const value = element.attr(attrs[i]);
+            if (value && value.trim() && !value.startsWith("data:")) {
+                return this._absolute(value.trim());
+            }
         }
+        return "";
     }
 
-    async _categoryId(slug) {
-        const categories = await this._json(this.source.baseUrl + "/wp-json/wp/v2/categories?slug=" + encodeURIComponent(slug));
-        if (!categories || !categories.length || !categories[0].id) {
-            throw new Error("Yaoi Webtoons 카테고리를 찾을 수 없습니다.");
-        }
-        return categories[0].id;
+    _cleanTitle(value) {
+        return (value || "")
+            .replace(/\[[^\]]*]/g, "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .replace(/\s+\([^)]*\)\s*$/, "")
+            .trim();
     }
 
-    _postCard(post) {
-        let image = "";
-        try {
-            image = post._embedded["wp:featuredmedia"][0].source_url || "";
-        } catch (_) {}
-        if (!image && post.jetpack_featured_media_url) image = post.jetpack_featured_media_url;
-        const name = post.title && post.title.rendered ? post.title.rendered : "";
-        const link = post.link || "";
-        if (!name || !link) return null;
-        const doc = new Document("<div>" + name + "</div>");
-        return { name: doc.selectFirst("div").text, link: link, imageUrl: image };
-    }
-
-    async _posts(page, searchQuery, latestOnly) {
-        const perPage = 20;
-        let endpoint = this.source.baseUrl + "/wp-json/wp/v2/posts?per_page=" + perPage + "&page=" + page + "&_embed=1";
-        if (searchQuery) {
-            endpoint += "&search=" + encodeURIComponent(searchQuery);
-        } else {
-            const categoryId = await this._categoryId("yaoi-webtoons");
-            endpoint += "&categories=" + categoryId + "&orderby=" + (latestOnly ? "modified" : "date") + "&order=desc";
-        }
-        const response = await new Client().get(endpoint, this.getHeaders(endpoint));
-        if (!response || response.statusCode < 200 || response.statusCode >= 400) {
-            if (response && response.statusCode === 400) return { list: [], hasNextPage: false };
-            throw new Error("목록을 불러오지 못했습니다 (HTTP " + (response ? response.statusCode : "unknown") + ")");
-        }
-        let posts;
-        try { posts = JSON.parse(response.body || "[]"); }
-        catch (_) { throw new Error("목록 API 응답을 해석할 수 없습니다."); }
+    _parseCards(document) {
+        const articles = document.select("article");
         const list = [];
-        for (let i = 0; i < posts.length; i++) {
-            const card = this._postCard(posts[i]);
-            if (card) list.push(card);
+        const seen = {};
+        for (let i = 0; i < articles.length; i++) {
+            const article = articles[i];
+            const className = article.attr("class") || "";
+            if ((" " + className + " ").indexOf(" category-video ") >= 0) continue;
+
+            let titleLink = article.selectFirst("a[rel]");
+            if (!titleLink) titleLink = article.selectFirst("h2 a, h3 a, .entry-title a");
+            if (!titleLink) continue;
+
+            const link = this._absolute(titleLink.attr("href"));
+            const name = this._cleanTitle(titleLink.text());
+            if (!link || !name || seen[link]) continue;
+            seen[link] = true;
+
+            const imageElement = article.selectFirst("a.entry-image-link img, .entry-image img, img");
+            list.push({
+                name: name,
+                link: link,
+                imageUrl: this._imageFromElement(imageElement)
+            });
         }
-        const totalPages = Number(response.headers && (response.headers["x-wp-totalpages"] || response.headers["X-WP-TotalPages"] || 0));
-        return { list: list, hasNextPage: totalPages ? page < totalPages : posts.length === perPage };
+        return list;
+    }
+
+    _readTagFilter(filters) {
+        if (!filters) return "";
+        const items = filters.filters && filters.filters.length !== undefined
+            ? filters.filters
+            : filters;
+        if (!items || items.length === undefined) return "";
+        for (let i = 0; i < items.length; i++) {
+            const filter = items[i];
+            if (filter && filter.type === "TagFilter" && filter.state) {
+                return String(filter.state).trim();
+            }
+        }
+        return "";
+    }
+
+    _tagSlugs(value) {
+        if (!value) return [];
+        const parts = String(value).split(/[,，]/);
+        const tags = [];
+        for (let i = 0; i < parts.length; i++) {
+            const tag = parts[i].trim().toLowerCase()
+                .replace(/\s+/g, "-")
+                .replace(/[^a-z0-9가-힣_-]/g, "");
+            if (tag && tags.indexOf(tag) < 0) tags.push(tag);
+        }
+        return tags;
+    }
+
+    async _listing(page, sort, query, tagFilter) {
+        let url = this.source.baseUrl.replace(/\/$/, "") +
+            "/page/" + page + "/?s=" + encodeURIComponent(query || "") +
+            "&ep_sort=" + encodeURIComponent(sort || "date");
+        const tagSlugs = this._tagSlugs(tagFilter);
+        if (tagSlugs.length) {
+            // WordPress tag_slug__in limits results to posts carrying any of these tags.
+            url += "&tag_slug__in=" + encodeURIComponent(tagSlugs.join(","));
+        }
+
+        const html = await this._get(url);
+        const document = new Document(html);
+        const list = this._parseCards(document);
+
+        const countElement = document.selectFirst(".ep-search-count");
+        const totalText = countElement ? countElement.text() : "";
+        const totalMatch = /([\d,]+)/.exec(totalText || "");
+        const total = totalMatch ? parseInt(totalMatch[1].replace(/,/g, ""), 10) : 0;
+        const hasNextPage = total > 0
+            ? page * 20 < total
+            : document.selectFirst("li.pagination-next, a.next, a[rel=next]") !== null ||
+              list.length >= 20;
+
+        return { list: list, hasNextPage: hasNextPage && list.length > 0 };
     }
 
     async getPopular(page) {
-        // WordPress REST API exposes date/modified ordering, but no confirmed popularity metric.
-        return this._posts(page, "", false);
+        return this._listing(page, "rand", "");
     }
 
     async getLatestUpdates(page) {
-        return this._posts(page, "", true);
+        return this._listing(page, "date", "");
     }
 
     async search(query, page, filters) {
-        if (!query || !query.trim()) return this._posts(page, "", true);
-        return this._posts(page, query.trim(), false);
+        const tagFilter = this._readTagFilter(filters);
+        return this._listing(page, "date", query ? query.trim() : "", tagFilter);
     }
 
     async getDetail(url) {
         const html = await this._get(this._absolute(url));
-        const doc = new Document(html);
-        const titleEl = doc.selectFirst("article .entry-title");
-        const name = titleEl ? titleEl.text.trim() : "";
-        if (!name) throw new Error("작품 제목을 찾을 수 없습니다.");
+        const document = new Document(html);
+        const heading = document.selectFirst("h1");
+        const rawTitle = heading ? heading.text().trim() : "";
+        if (!rawTitle) throw new Error("작품 제목을 찾을 수 없습니다.");
 
-        const coverEl = doc.selectFirst("article .herald-post-thumbnail-single img");
-        const imageUrl = coverEl ? this._absolute(coverEl.attr("src") || coverEl.attr("data-src")) : "";
-        const content = doc.selectFirst("article .entry-content");
-        let description = "";
+        const title = this._cleanTitle(rawTitle);
+        const authorMatch = /\[([^\]]+)\]/.exec(rawTitle);
+        const author = authorMatch ? authorMatch[1].trim() : "";
+
+        let imageElement = document.selectFirst("article .entry-image img, article .entry-content img");
+        if (!imageElement) imageElement = document.selectFirst("meta[property='og:image']");
+        let imageUrl = "";
+        if (imageElement) {
+            imageUrl = imageElement.attr("content")
+                ? this._absolute(imageElement.attr("content"))
+                : this._imageFromElement(imageElement);
+        }
+
+        const descriptionParts = [];
+        const content = document.selectFirst("article .entry-content");
         if (content) {
             const paragraphs = content.select("p");
             for (let i = 0; i < paragraphs.length; i++) {
-                const text = paragraphs[i].text.trim();
-                if (text.length > 160) { description = text; break; }
+                const text = paragraphs[i].text().trim();
+                if (text && text.length > 20 && descriptionParts.indexOf(text) < 0) {
+                    descriptionParts.push(text);
+                }
             }
         }
 
-        const article = doc.selectFirst("article");
-        const articleClass = article ? article.attr("class") : "";
         const genre = [];
-        const classNames = articleClass.split(/\s+/);
-        for (let i = 0; i < classNames.length; i++) {
-            if (classNames[i].indexOf("tag-") === 0) {
-                genre.push(classNames[i].substring(4).replace(/-yaoi$/, "").replace(/-/g, " "));
-            }
+        const genreLinks = document.select(
+            ".entry-header p a[href*='/genre/'], .entry-terms a[href*='/genre/'], " +
+            ".entry-header a[href*='/tag/'], .entry-terms a[href*='/tag/'], " +
+            ".entry-tags a, a[rel='tag'], span.entry-categories a"
+        );
+        for (let i = 0; i < genreLinks.length; i++) {
+            const value = genreLinks[i].text().trim();
+            if (value && genre.indexOf(value) < 0) genre.push(value);
         }
-
-        let author = "";
-        const authorLinks = doc.select('article .meta-category a[href*="/mangaka/"]');
-        if (authorLinks.length) author = authorLinks[0].text.trim();
 
         let status = 5;
-        const categoryLinks = doc.select("article .meta-category a");
-        for (let i = 0; i < categoryLinks.length; i++) {
-            const label = categoryLinks[i].text.trim().toLowerCase();
-            if (label === "ongoing") status = 0;
-            else if (label === "completed") status = 1;
-            else if (label === "hiatus") status = 2;
+        const statusLinks = document.select("a[href*='/status/']");
+        for (let i = 0; i < statusLinks.length; i++) {
+            const value = statusLinks[i].text().trim().toLowerCase();
+            if (value === "ongoing") status = 0;
+            else if (value === "completed" || value === "complete") status = 1;
+            else if (value === "hiatus") status = 2;
+            else if (value === "canceled" || value === "cancelled") status = 3;
         }
 
         const chapters = [];
-        const chapterLinks = doc.select(".mpp-toc-container .mpp-toc a");
-        for (let i = 0; i < chapterLinks.length; i++) {
-            const chapterName = chapterLinks[i].text.trim();
-            const chapterUrl = this._absolute(chapterLinks[i].attr("href"));
-            if (chapterName && chapterUrl) {
-                chapters.push({ name: chapterName, url: chapterUrl, dateUpload: null, scanlator: null });
-            }
-        }
-        if (!chapters.length) {
-            const next = doc.selectFirst(".mpp-post-navigation a[rel='next']");
-            if (next && next.attr("href")) {
-                chapters.push({ name: "Chapter", url: this._absolute(next.attr("href")), dateUpload: null, scanlator: null });
-            }
-        }
+        const canonicalElement = document.selectFirst("link[rel='canonical']");
+        const canonical = canonicalElement && canonicalElement.attr("href")
+            ? this._absolute(canonicalElement.attr("href"))
+            : this._absolute(url);
 
-        let canonical = this._absolute(url);
-        const canonicalEl = doc.selectFirst('link[rel="canonical"]');
-        if (canonicalEl && canonicalEl.attr("href")) canonical = this._absolute(canonicalEl.attr("href"));
+        // MyReadingManga stores the readable pages of a post as numbered
+        // pages of the same work rather than as conventional chapter posts.
+        chapters.push({
+            name: "Part 1",
+            url: canonical,
+            dateUpload: null,
+            scanlator: null
+        });
+
+        const pageNumbers = document.select("a.page-numbers, span.page-numbers");
+        let lastPage = 1;
+        for (let i = 0; i < pageNumbers.length; i++) {
+            const number = parseInt(pageNumbers[i].text().trim(), 10);
+            if (!isNaN(number) && number > lastPage) lastPage = number;
+        }
+        for (let page = 2; page <= lastPage; page++) {
+            chapters.push({
+                name: "Part " + page,
+                url: canonical.replace(/\/$/, "") + "/" + page + "/",
+                dateUpload: null,
+                scanlator: null
+            });
+        }
+        chapters.reverse();
 
         return {
-            name: name,
+            name: title,
             link: canonical,
             imageUrl: imageUrl,
-            description: description,
+            description: descriptionParts.join("\n"),
             author: author,
             artist: author,
             genre: genre,
@@ -188,18 +257,32 @@ class DefaultExtension extends MProvider {
 
     async getPageList(url) {
         const html = await this._get(this._absolute(url));
-        const doc = new Document(html);
-        const images = doc.select("article .entry-content img");
+        const document = new Document(html);
+        const imageElements = document.select(
+            "div.entry-content img, div.separator img[data-src]"
+        );
         const pages = [];
         const seen = {};
-        for (let i = 0; i < images.length; i++) {
-            let src = images[i].attr("src") || images[i].attr("data-src") || images[i].attr("data-lazy-src");
-            src = this._absolute(src);
-            if (!src || src.indexOf("/wp-content/uploads/") < 0 || seen[src]) continue;
-            seen[src] = true;
-            pages.push(src);
+
+        for (let i = 0; i < imageElements.length; i++) {
+            const imageUrl = this._imageFromElement(imageElements[i]);
+            if (!imageUrl) continue;
+            if (!/(\.jpe?g|\.png|\.webp|\.gif)(\?|#|$)/i.test(imageUrl)) continue;
+            if (imageUrl.indexOf("/wp-content/uploads/") < 0) continue;
+            if (seen[imageUrl]) continue;
+            seen[imageUrl] = true;
+            pages.push(imageUrl);
         }
-        if (!pages.length) throw new Error("이 페이지에서 만화 이미지를 찾지 못했습니다.");
+
+        if (!pages.length) {
+            throw new Error("이 페이지에서 만화 이미지를 찾지 못했습니다. 사이트 구조 또는 이미지 차단 여부를 확인해야 합니다.");
+        }
         return pages;
+    }
+
+    getFilterList() {
+        return [
+            TextFilter("TagFilter", "Tags (comma separated)")
+        ];
     }
 }
