@@ -153,32 +153,25 @@ class DefaultExtension extends MProvider {
             else if (label === "hiatus") status = 2;
         }
 
-        let canonical = this._absolute(url);
-        const canonicalEl = doc.selectFirst('link[rel="canonical"]');
-        if (canonicalEl && canonicalEl.attr("href")) canonical = this._absolute(canonicalEl.attr("href"));
-
         const chapters = [];
         const chapterLinks = doc.select(".mpp-toc-container .mpp-toc a");
-        const seenChapterUrls = {};
         for (let i = 0; i < chapterLinks.length; i++) {
             const chapterName = chapterLinks[i].text.trim();
             const chapterUrl = this._absolute(chapterLinks[i].attr("href"));
-            if (chapterName && chapterUrl && !seenChapterUrls[chapterUrl]) {
-                seenChapterUrls[chapterUrl] = true;
+            if (chapterName && chapterUrl) {
                 chapters.push({ name: chapterName, url: chapterUrl, dateUpload: null, scanlator: null });
             }
         }
-
-        // 단일 회차 작품은 목차(TOC)가 생략될 수 있으므로 현재 작품 페이지를 회차로 등록한다.
-        // rel="next"는 인접 게시물 이동 링크일 수 있어 회차로 오인하지 않는다.
-        if (!chapters.length && canonical) {
-            chapters.push({
-                name: "Chapter 1",
-                url: canonical,
-                dateUpload: null,
-                scanlator: null
-            });
+        if (!chapters.length) {
+            const next = doc.selectFirst(".mpp-post-navigation a[rel='next']");
+            if (next && next.attr("href")) {
+                chapters.push({ name: "Chapter", url: this._absolute(next.attr("href")), dateUpload: null, scanlator: null });
+            }
         }
+
+        let canonical = this._absolute(url);
+        const canonicalEl = doc.selectFirst('link[rel="canonical"]');
+        if (canonicalEl && canonicalEl.attr("href")) canonical = this._absolute(canonicalEl.attr("href"));
 
         return {
             name: name,
