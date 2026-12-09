@@ -4,7 +4,7 @@ const mangayomiSources = [{
     lang: "all",
     baseUrl: "https://myreadingmanga.info",
     iconUrl: "https://www.google.com/s2/favicons?sz=256&domain=myreadingmanga.info",
-    version: "1.2.0",
+    version: "1.3.0",
     sourceCodeLanguage: 1,
     itemType: 0,
     isManga: true,
@@ -134,14 +134,10 @@ class DefaultExtension extends MProvider {
         const document = new Document(html);
         const list = this._parseCards(document);
 
-        const countElement = document.selectFirst(".ep-search-count");
-        const totalText = countElement ? countElement.text : "";
-        const totalMatch = /([\d,]+)/.exec(totalText || "");
-        const total = totalMatch ? parseInt(totalMatch[1].replace(/,/g, ""), 10) : 0;
-        const hasNextPage = total > 0
-            ? page * 20 < total
-            : document.selectFirst("li.pagination-next, a.next, a[rel=next]") !== null ||
-              list.length >= 20;
+        // Avoid parser-specific text/count access when determining pagination.
+        // Use an explicit next link; fall back to a full result page.
+        const nextLink = document.selectFirst("a.next, a[rel='next']");
+        const hasNextPage = !!nextLink || list.length >= 20;
 
         return { list: list, hasNextPage: hasNextPage && list.length > 0 };
     }
