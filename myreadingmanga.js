@@ -302,34 +302,38 @@ class DefaultExtension extends MProvider {
         const html = await this._get(this._absolute(url));
         const document = new Document(html);
 
-        // The supplied MyReadingManga reader HTML marks real comic pages with
-        // img.img-myreadingmanga. Prefer this selector to avoid ad images.
-        let imageElements = document.select("img.img-myreadingmanga");
+        // The supplied page source confirms that comic pages use
+        // img.img-myreadingmanga with CDN URLs under /images/YYYY/MM/DD/.
+        // Avoid a broad entry-content fallback because that area also contains ads.
+        let imageElements = document.select("div.entry-content img.img-myreadingmanga");
         if (!imageElements || imageElements.length === 0) {
-            imageElements = document.select("div.entry-content img");
+            imageElements = document.select("div.entry-content img[src*='/images/']");
         }
 
         const pages = [];
         const seen = {};
+        const chapterReferer = this._absolute(url);
+        const imageHeaders = {
+            "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
+            "Referer": chapterReferer
+        };
+
         for (let i = 0; i < imageElements.length; i++) {
             const element = imageElements[i];
             const imageUrl = this._imageFromElement(element);
             if (!imageUrl) continue;
 
-            // Images are hosted on CDN subdomains (for example i6.myreadingmanga.info),
-            // not necessarily under the site's /wp-content/uploads/ path.
-            // Accept common image extensions, or known MyReadingManga image hosts.
-            const isImageExtension = /(\.jpe?g|\.png|\.webp|\.gif|\.avif)(\?|#|$)/i.test(imageUrl);
-            const isMrmImageHost = /^https?:\/\/i6\.myreadingmanga\.info\//i.test(imageUrl) ||
-                /^https?:\/\/[^/]*myreadingmanga\.info\//i.test(imageUrl);
-            if (!isImageExtension && !isMrmImageHost) continue;
-            if (seen[imageUrl]) continue;
+            // Match the confirmed MyReadingManga image CDN path and file type.
+            // This excludes wp-content ad banners and unrelated external images.
+            const isMrmPageImage = /^https?:\/\/[^/]*myreadingmanga\.info\/images\//i.test(imageUrl) &&
+                /(\.jpe?g|\.png|\.webp|\.gif|\.avif)(\?|#|$)/i.test(imageUrl);
+            if (!isMrmPageImage || seen[imageUrl]) continue;
             seen[imageUrl] = true;
-            pages.push(imageUrl);
+            pages.push({ url: imageUrl, headers: imageHeaders });
         }
 
         if (!pages.length) {
-            throw new Error("이 페이지에서 만화 이미지를 찾지 못했습니다. img.img-myreadingmanga의 src 또는 CDN 응답을 확인해야 합니다.");
+            throw new Error("이 페이지에서 만화 이미지를 찾지 못했습니다. img-myreadingmanga 또는 /images/ CDN 주소를 확인해야 합니다.");
         }
         return pages;
     }
