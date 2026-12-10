@@ -322,9 +322,60 @@ class DefaultExtension extends MProvider {
         return pages;
     }
 
+   
     getFilterList() {
         return [
-            TextFilter("TagFilter", "Tags (comma separated)")
+            {
+                type_name: "TextFilter",
+                name: "Tag",
+                state: ""
+            },
+            {
+                type_name: "TextFilter",
+                name: "Genre",
+                state: ""
+            },
+            {
+                type_name: "TextFilter",
+                name: "Category",
+                state: ""
+            },
+            {
+                type_name: "TextFilter",
+                name: "Artist",
+                state: ""
+            },
+            {
+                type_name: "TextFilter",
+                name: "Pairing",
+                state: ""
+            },
+            {
+                type_name: "TextFilter",
+                name: "Status",
+                state: ""
+            },
+            {
+                type_name: "SelectFilter",
+                name: "Sort",
+                state: 0,
+                values: [
+                    {
+                        type_name: "SelectOption",
+                        name: "Date",
+                        value: "date"
+                    },
+                    {
+                        type_name: "SelectOption",
+                        name: "Modified",
+                        value: "modified"
+                    },
+                    {
+                        type_name: "SelectOption",
+                        name: "Random",
+                        value: "rand"
+                    }
+                ]
+            }
         ];
     }
-}
