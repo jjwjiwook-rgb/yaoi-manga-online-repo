@@ -180,18 +180,24 @@ class DefaultExtension extends MProvider {
             hasNextPage: hasNextPage && list.length > 0
         };
     }
-
+    
     async getPopular(page) {
-        return this._listing(page, "rand", "");
+        return this._listing(page, "rand", "", null);
     }
 
     async getLatestUpdates(page) {
-        return this._listing(page, "date", "");
+        return this._listing(page, "date", "", null);
     }
 
     async search(query, page, filters) {
-        const tagFilter = this._readTagFilter(filters);
-        return this._listing(page, "date", query ? query.trim() : "", tagFilter);
+        const selected = this._readFilters(filters);
+
+        return this._listing(
+            page,
+            "date",
+            query ? query.trim() : "",
+            selected
+        );
     }
 
     async getDetail(url) {
