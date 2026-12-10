@@ -4,7 +4,7 @@ const mangayomiSources = [{
     lang: "all",
     baseUrl: "https://myreadingmanga.info",
     iconUrl: "https://www.google.com/s2/favicons?sz=256&domain=myreadingmanga.info",
-    version: "1.3.0",
+    version: "1.4.0",
     sourceCodeLanguage: 1,
     itemType: 0,
     isManga: true,
