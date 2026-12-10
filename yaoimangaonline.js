@@ -4,7 +4,7 @@ const mangayomiSources = [{
     lang: "en",
     baseUrl: "https://yaoimangaonline.com",
     iconUrl: "",
-    version: "1.0.0",
+    version: "1.0.1",
     sourceCodeLanguage: 1,
     itemType: 0,
     isManga: true,
@@ -152,26 +152,50 @@ class DefaultExtension extends MProvider {
             else if (label === "completed") status = 1;
             else if (label === "hiatus") status = 2;
         }
-
-        const chapters = [];
-        const chapterLinks = doc.select(".mpp-toc-container .mpp-toc a");
-        for (let i = 0; i < chapterLinks.length; i++) {
-            const chapterName = chapterLinks[i].text.trim();
-            const chapterUrl = this._absolute(chapterLinks[i].attr("href"));
-            if (chapterName && chapterUrl) {
-                chapters.push({ name: chapterName, url: chapterUrl, dateUpload: null, scanlator: null });
-            }
-        }
-        if (!chapters.length) {
-            const next = doc.selectFirst(".mpp-post-navigation a[rel='next']");
-            if (next && next.attr("href")) {
-                chapters.push({ name: "Chapter", url: this._absolute(next.attr("href")), dateUpload: null, scanlator: null });
-            }
-        }
-
+       
         let canonical = this._absolute(url);
         const canonicalEl = doc.selectFirst('link[rel="canonical"]');
-        if (canonicalEl && canonicalEl.attr("href")) canonical = this._absolute(canonicalEl.attr("href"));
+        if (canonicalEl && canonicalEl.attr("href")) {
+            canonical = this._absolute(canonicalEl.attr("href"));
+        }
+
+        const chapters = [];
+        const seenChapters = {};
+
+        const chapterLinks = doc.select(
+            ".mpp-toc-container .mpp-toc a"
+        );
+
+        for (let i = 0; i < chapterLinks.length; i++) {
+            const chapterName = chapterLinks[i].text.trim();
+            const chapterUrl = this._absolute(
+                chapterLinks[i].attr("href")
+            );
+
+            if (
+                chapterName &&
+                chapterUrl &&
+                !seenChapters[chapterUrl]
+            ) {
+                seenChapters[chapterUrl] = true;
+                chapters.push({
+                    name: chapterName,
+                    url: chapterUrl,
+                    dateUpload: null,
+                    scanlator: null
+                });
+            }
+        }
+
+        // 목차가 없는 단일 회차 작품은 현재 작품 페이지를 회차로 등록
+        if (chapters.length === 0 && canonical) {
+            chapters.push({
+                name: name || "Chapter 1",
+                url: canonical,
+                dateUpload: null,
+                scanlator: null
+            });
+        }
 
         return {
             name: name,
