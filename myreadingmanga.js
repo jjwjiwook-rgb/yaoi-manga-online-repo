@@ -379,3 +379,4 @@ class DefaultExtension extends MProvider {
             }
         ];
     }
+}
