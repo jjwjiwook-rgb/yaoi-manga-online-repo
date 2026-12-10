@@ -4,7 +4,7 @@ const mangayomiSources = [{
     lang: "all",
     baseUrl: "https://myreadingmanga.info",
     iconUrl: "https://www.google.com/s2/favicons?sz=256&domain=myreadingmanga.info",
-    version: "1.4.0",
+    version: "1.4.1",
     sourceCodeLanguage: 1,
     itemType: 0,
     isManga: true,
@@ -44,11 +44,27 @@ class DefaultExtension extends MProvider {
 
     _imageFromElement(element) {
         if (!element) return "";
-        const attrs = ["data-src", "data-cfsrc", "src", "data-lazy-src"];
+
+        const attrs = [
+            "data-orig-file", "data-original", "data-lazy-src",
+            "data-src", "data-cfsrc", "src"
+        ];
         for (let i = 0; i < attrs.length; i++) {
             const value = element.attr(attrs[i]);
-            if (value && value.trim() && !value.startsWith("data:")) {
+            if (value && value.trim() && !value.trim().startsWith("data:")) {
                 return this._absolute(value.trim());
+            }
+        }
+
+        const srcsetAttrs = ["data-lazy-srcset", "data-srcset", "srcset"];
+        for (let i = 0; i < srcsetAttrs.length; i++) {
+            const srcset = element.attr(srcsetAttrs[i]);
+            if (!srcset) continue;
+            const candidates = srcset.split(",");
+            if (!candidates.length) continue;
+            const candidate = candidates[candidates.length - 1].trim().split(/\s+/)[0];
+            if (candidate && !candidate.startsWith("data:")) {
+                return this._absolute(candidate);
             }
         }
         return "";
@@ -100,11 +116,9 @@ class DefaultExtension extends MProvider {
         };
 
         if (!filters) return result;
-
         const items = filters.filters && filters.filters.length !== undefined
             ? filters.filters
             : filters;
-
         if (!items || items.length === undefined) return result;
 
         const map = {
@@ -119,15 +133,28 @@ class DefaultExtension extends MProvider {
 
         for (let i = 0; i < items.length; i++) {
             const filter = items[i];
-            if (!filter || !filter.name) continue;
-
+            if (!filter || !filter.name || map[filter.name] === undefined) continue;
             const key = map[filter.name];
-            if (!key || filter.state === undefined || filter.state === null) continue;
+            let value = filter.state;
 
-            const value = String(filter.state).trim();
-            if (value) result[key] = value;
+            // Mangayomi SelectFilter state is an option index, not its URL value.
+            if (filter.type_name === "SelectFilter" || key === "sort") {
+                const index = parseInt(value, 10);
+                if (filter.values && !isNaN(index) && filter.values[index]) {
+                    value = filter.values[index].value;
+                }
+            }
+
+            if (value === undefined || value === null) continue;
+            value = String(value).trim();
+            if (!value || value === "0" && key !== "sort") continue;
+
+            // TextFilter expects the site's term slug (not its display label).
+            if (key !== "sort") {
+                value = value.toLowerCase().replace(/\s+/g, "-");
+            }
+            result[key] = value;
         }
-
         return result;
     }
 
@@ -301,26 +328,34 @@ class DefaultExtension extends MProvider {
         const html = await this._get(this._absolute(url));
         const document = new Document(html);
         const imageElements = document.select(
-            "div.entry-content img, div.separator img[data-src]"
+            ".entry-content img, .entry-content picture source, " +
+            ".entry-content noscript img, .entry-content figure img, " +
+            ".separator img, img[data-srcset], img[data-lazy-srcset]"
         );
         const pages = [];
         const seen = {};
 
         for (let i = 0; i < imageElements.length; i++) {
-            const imageUrl = this._imageFromElement(imageElements[i]);
-            if (!imageUrl) continue;
-            if (!/(\.jpe?g|\.png|\.webp|\.gif)(\?|#|$)/i.test(imageUrl)) continue;
-            if (imageUrl.indexOf("/wp-content/uploads/") < 0) continue;
-            if (seen[imageUrl]) continue;
+            const element = imageElements[i];
+            const imageUrl = this._imageFromElement(element);
+            if (!imageUrl || seen[imageUrl]) continue;
+            if (!/^https?:\/\//i.test(imageUrl)) continue;
+            if (/\.(svg|ico)(\?|#|$)/i.test(imageUrl)) continue;
+
+            const width = parseInt(element.attr("width") || "0", 10);
+            const height = parseInt(element.attr("height") || "0", 10);
+            if ((width > 0 && width < 100) || (height > 0 && height < 100)) continue;
+
             seen[imageUrl] = true;
             pages.push(imageUrl);
         }
 
         if (!pages.length) {
-            throw new Error("이 페이지에서 만화 이미지를 찾지 못했습니다. 사이트 구조 또는 이미지 차단 여부를 확인해야 합니다.");
+            throw new Error("이 페이지에서 만화 이미지를 찾지 못했습니다. 이미지 지연 로딩 또는 사이트 차단 여부를 확인해야 합니다.");
         }
         return pages;
     }
+
 
    
     getFilterList() {
