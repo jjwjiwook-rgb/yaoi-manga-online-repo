@@ -88,58 +88,97 @@ class DefaultExtension extends MProvider {
         return list;
     }
 
-    _readTagFilter(filters) {
-        if (!filters) return "";
-        // Mangayomi passes the selected filter objects to search().
-        // This source currently has one TextFilter, so read its state
-        // without relying on a runtime-specific filter.type property.
+    _readFilters(filters) {
+        const result = {
+            tag: "",
+            genre: "",
+            category: "",
+            artist: "",
+            pairing: "",
+            status: "",
+            sort: "date"
+        };
+
+        if (!filters) return result;
+
         const items = filters.filters && filters.filters.length !== undefined
             ? filters.filters
             : filters;
-        if (items.length === undefined) return "";
+
+        if (!items || items.length === undefined) return result;
+
+        const map = {
+            "Tag": "tag",
+            "Genre": "genre",
+            "Category": "category",
+            "Artist": "artist",
+            "Pairing": "pairing",
+            "Status": "status",
+            "Sort": "sort"
+        };
+
         for (let i = 0; i < items.length; i++) {
             const filter = items[i];
-            if (filter && filter.state !== undefined && filter.state !== null) {
-                const value = String(filter.state).trim();
-                if (value) return value;
+            if (!filter || !filter.name) continue;
+
+            const key = map[filter.name];
+            if (!key || filter.state === undefined || filter.state === null) continue;
+
+            const value = String(filter.state).trim();
+            if (value) result[key] = value;
+        }
+
+        return result;
+    }
+
+    async _listing(page, sort, query, filters) {
+        const base = this.source.baseUrl.replace(/\/$/, "");
+        const params = [];
+
+        if (query) {
+            params.push("s=" + encodeURIComponent(query));
+        }
+
+        if (page > 1) {
+            params.push("paged=" + page);
+        }
+
+        const selected = filters || {};
+
+        const finalSort = selected.sort || sort || "date";
+        params.push("ep_sort=" + encodeURIComponent(finalSort));
+
+        const filterParams = {
+            tag: "ep_filter_post_tag",
+            genre: "ep_filter_genre",
+            category: "ep_filter_category",
+            artist: "ep_filter_artist",
+            pairing: "ep_filter_pairing",
+            status: "ep_filter_status"
+        };
+
+        for (const key in filterParams) {
+            const value = selected[key];
+            if (value && String(value).trim()) {
+                params.push(
+                    filterParams[key] + "=" +
+                    encodeURIComponent(String(value).trim())
+                );
             }
         }
-        return "";
-    }
 
-    _tagSlugs(value) {
-        if (!value) return [];
-        const parts = String(value).split(/[,，]/);
-        const tags = [];
-        for (let i = 0; i < parts.length; i++) {
-            const tag = parts[i].trim().toLowerCase()
-                .replace(/\s+/g, "-")
-                .replace(/[^a-z0-9가-힣_-]/g, "");
-            if (tag && tags.indexOf(tag) < 0) tags.push(tag);
-        }
-        return tags;
-    }
-
-    async _listing(page, sort, query, tagFilter) {
-        let url = this.source.baseUrl.replace(/\/$/, "") +
-            "/page/" + page + "/?s=" + encodeURIComponent(query || "") +
-            "&ep_sort=" + encodeURIComponent(sort || "date");
-        const tagSlugs = this._tagSlugs(tagFilter);
-        if (tagSlugs.length) {
-            // WordPress tag_slug__in limits results to posts carrying any of these tags.
-            url += "&tag_slug__in=" + encodeURIComponent(tagSlugs.join(","));
-        }
-
+        const url = base + "/?" + params.join("&");
         const html = await this._get(url);
         const document = new Document(html);
         const list = this._parseCards(document);
 
-        // Avoid parser-specific text/count access when determining pagination.
-        // Use an explicit next link; fall back to a full result page.
         const nextLink = document.selectFirst("a.next, a[rel='next']");
         const hasNextPage = !!nextLink || list.length >= 20;
 
-        return { list: list, hasNextPage: hasNextPage && list.length > 0 };
+        return {
+            list: list,
+            hasNextPage: hasNextPage && list.length > 0
+        };
     }
 
     async getPopular(page) {
