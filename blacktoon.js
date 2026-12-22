@@ -14,7 +14,8 @@ const mangayomiSources = [
   },
 ];
 
-class BlackToon extends MProvider {
+// Mangayomi loader entry point: the class must be named DefaultExtension.
+class DefaultExtension extends MProvider {
   constructor(source) {
     super(source);
     this.baseUrl = 'https://blacktoon571.com';
